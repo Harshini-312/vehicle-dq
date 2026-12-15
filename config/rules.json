@@ -1,0 +1,29 @@
+{
+  "cols": [
+    "vehicle_id",
+    "timestamp",
+    "latitude",
+    "longitude",
+    "speed",
+    "engine_rpm",
+    "engine_temperature",
+    "fuel_level",
+    "battery_voltage",
+    "brake_pressure",
+    "throttle_position",
+    "gear_position"
+  ],
+  "ranges": {
+    "latitude": [-90, 90],
+    "longitude": [-180, 180],
+    "speed": [0, 260],
+    "engine_rpm": [0, 9000],
+    "engine_temperature": [-40, 160],
+    "fuel_level": [0, 100],
+    "battery_voltage": [9.0, 16.5],
+    "brake_pressure": [0, 250],
+    "throttle_position": [0, 100],
+    "gear_position": [0, 8]
+  },
+  "max_lag_sec": 300
+}

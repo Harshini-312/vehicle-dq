@@ -1,0 +1,28 @@
+gcp:
+  project_id: "h20011994"
+  region: "asia-south1"
+  bucket: "veh-dq-raw-h20011994"
+
+pubsub:
+  topic: "veh-telemetry"
+  sub: "veh-sub"
+
+bq:
+  dataset: "veh_dq"
+  tables:
+    raw: "raw_data"
+    clean: "clean_data"
+    dq: "dq_metrics"
+    drift: "drift_metrics"
+    anom: "anom_metrics"
+    trust: "trust_scores"
+
+dataplex:
+  lake: "veh-lake"
+  raw_zone: "raw-zone"
+  clean_zone: "clean-zone"
+
+weights:
+  dq: 0.40
+  drift: 0.30
+  anom: 0.30
