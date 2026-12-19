@@ -43,7 +43,7 @@ jobs:
           python-version: "3.11"
           cache: pip
       - run: pip install -r requirements.txt pip-audit
-      - run: pip-audit -r requirements.txt --strict --disable-pip
+      - run: pip-audit -r requirements.txt --strict
       - name: Reject credential-like files
         run: |
           if find . -type f \( -name '*service-account*.json' -o -name '*credentials*.json' -o -name '*.pem' -o -name '*.key' \) | grep -q .; then
