@@ -320,6 +320,10 @@ The bundled Random Forest is trained on generated synthetic labels. It is not va
 
 The Isolation Forest is a per-batch demonstration model. It is suitable for prototype anomaly detection but should be replaced or retrained with real historical baseline data before operational use.
 
+## Automated pipeline status
+
+Pull requests run isolated BigQuery preview pipelines. Merge into `main` runs the production pipeline and optional Composer DAG trigger.
+
 ## Automatic GitHub execution
 
 A pull request should only validate the code. The merge to `main` should deploy and run the pipeline.
