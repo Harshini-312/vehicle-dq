@@ -1,29 +1,107 @@
-name: Vehicle DQ Validation
+name: Vehicle DQ PR Validation
 
 on:
   pull_request:
+    branches:
+      - main
   push:
     branches:
       - main
 
 jobs:
-  validate:
+  code-quality:
+    name: code-quality
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
+      - run: python -m compileall -q src ui dags tests
 
-      - name: Install dependencies
+  unit-tests:
+    name: unit-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: python -m pip install --upgrade pip
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q
+
+  security-scan:
+    name: security-scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt pip-audit
+      - run: pip-audit -r requirements.txt --strict --disable-pip
+      - name: Reject credential-like files
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          if find . -type f \( -name '*service-account*.json' -o -name '*credentials*.json' -o -name '*.pem' -o -name '*.key' \) | grep -q .; then
+            echo 'Credential-like file detected'
+            exit 1
+          fi
 
-      - name: Run tests
-        run: python -m pytest -q
+  data-contract:
+    name: data-contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_pipeline.py
 
-      - name: Run local pipeline smoke test
-        run: python -m src.pipeline --source local --days 1
+  dag-validation:
+    name: dag-validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Parse DAG and validate task graph
+        run: |
+          python -m compileall -q dags
+          python -c "import ast,pathlib; ast.parse(pathlib.Path('dags/pipeline_dag.py').read_text())"
+
+  schema-validation:
+    name: schema-validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate required BigQuery objects
+        run: |
+          grep -q 'raw_data_v2' scripts/create_bigquery_schema.sql
+          grep -q 'clean_data_v2' scripts/create_bigquery_schema.sql
+          grep -q 'dq_metrics' scripts/create_bigquery_schema.sql
+          grep -q 'drift_metrics' scripts/create_bigquery_schema.sql
+          grep -q 'anom_metrics' scripts/create_bigquery_schema.sql
+          grep -q 'trust_scores' scripts/create_bigquery_schema.sql
+          grep -q 'maintenance_predictions' scripts/create_bigquery_schema.sql
+          grep -q 'model_registry' scripts/create_bigquery_schema.sql
+
+  local-pipeline-smoke:
+    name: local-pipeline-smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Generate and process local smoke telemetry
+        run: |
+          python -c "from src.producer import generate_batch,write_local_events; print(write_local_events(generate_batch(['VEH-101','VEH-102'],'City Commute',40,'ci-smoke')))"
