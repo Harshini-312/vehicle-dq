@@ -1,0 +1,173 @@
+name: Vehicle DQ CI and Deployment
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run tests
+        run: python -m pytest -q
+
+      - name: Run local pipeline smoke test
+        run: python -m src.pipeline --source local --days 1
+
+  pr-preview:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: pr-preview
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+
+    env:
+      GCP_PROJECT: h20011994
+      GCP_REGION: asia-south1
+      PREVIEW_DATASET: veh_dq_pr_${{ github.event.pull_request.number }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: h20011994
+
+      - name: Install BigQuery CLI
+        run: gcloud components install bq --quiet
+
+      - name: Create and populate isolated PR preview dataset
+        run: |
+          bq --location="$GCP_REGION" mk --dataset --if_not_exists "$GCP_PROJECT:$PREVIEW_DATASET" || true
+          sed "s/h20011994\.veh_dq/h20011994.$PREVIEW_DATASET/g" scripts/create_bigquery_schema.sql > /tmp/pr-schema.sql
+          sed -i "s/CREATE SCHEMA IF NOT EXISTS \`h20011994\.$PREVIEW_DATASET\`/CREATE SCHEMA IF NOT EXISTS \`h20011994\.$PREVIEW_DATASET\`/" /tmp/pr-schema.sql
+          bq query --use_legacy_sql=false --location="$GCP_REGION" --format=none < /tmp/pr-schema.sql
+
+      - name: Set up Python pipeline
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install pipeline dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run isolated PR pipeline with smoke telemetry
+        env:
+          GOOGLE_CLOUD_PROJECT: h20011994
+          VEHICLE_DQ_BQ_DATASET: ${{ env.PREVIEW_DATASET }}
+        run: |
+          python -m src.pipeline --source bigquery --days 1 --dataset "$PREVIEW_DATASET" --generate-smoke | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Trigger PR DAG run in Cloud Composer
+        if: ${{ vars.COMPOSER_ENV != '' && vars.COMPOSER_LOCATION != '' }}
+        env:
+          COMPOSER_ENV: ${{ vars.COMPOSER_ENV }}
+          COMPOSER_LOCATION: ${{ vars.COMPOSER_LOCATION }}
+        run: |
+          gcloud composer environments run "$COMPOSER_ENV" --location="$COMPOSER_LOCATION" dags trigger -- vehicle_dq_daily_evaluation --conf '{"dataset":"${PREVIEW_DATASET}","days":1}'
+
+      - name: Comment PR preview result
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: `## Automated pipeline preview completed
+
+**Preview dataset:** \`${process.env.PREVIEW_DATASET}\`
+
+Tables populated:
+- \`raw_data_v2\`
+- \`clean_data_v2\`
+- \`dq_metrics\`
+- \`drift_metrics\`
+- \`anom_metrics\`
+- \`trust_scores\`
+- \`maintenance_predictions\`
+
+The preview dataset is automatically deleted when this PR is closed.`
+            });
+        env:
+          PREVIEW_DATASET: ${{ env.PREVIEW_DATASET }}
+
+  deploy-and-run:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+
+    env:
+      GCP_PROJECT: h20011994
+      GCP_REGION: asia-south1
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: h20011994
+
+      - run: gcloud components install bq --quiet
+
+      - name: Apply production BigQuery schema
+        run: |
+          bq query --use_legacy_sql=false --location=asia-south1 --format=none < scripts/create_bigquery_schema.sql
+
+      - name: Configure Pub/Sub dead-letter policy
+        run: |
+          gcloud pubsub topics describe veh-telemetry-dlq --project="$GCP_PROJECT" >/dev/null 2>&1 || gcloud pubsub topics create veh-telemetry-dlq --project="$GCP_PROJECT"
+          gcloud pubsub subscriptions describe veh-sub --project="$GCP_PROJECT" >/dev/null
+          gcloud pubsub subscriptions update veh-sub --project="$GCP_PROJECT" --dead-letter-topic="projects/$GCP_PROJECT/topics/veh-telemetry-dlq" --max-delivery-attempts=5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Run production BigQuery pipeline
+        env:
+          GOOGLE_CLOUD_PROJECT: h20011994
+        run: python -m src.pipeline --source bigquery --days 1
+
+      - name: Trigger production DAG
+        if: ${{ vars.COMPOSER_ENV != '' && vars.COMPOSER_LOCATION != '' }}
+        env:
+          COMPOSER_ENV: ${{ vars.COMPOSER_ENV }}
+          COMPOSER_LOCATION: ${{ vars.COMPOSER_LOCATION }}
+        run: |
+          gcloud composer environments run "$COMPOSER_ENV" --location="$COMPOSER_LOCATION" dags trigger -- vehicle_dq_daily_evaluation --conf '{"dataset":"veh_dq","days":1}'

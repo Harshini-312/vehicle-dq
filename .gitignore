@@ -3,4 +3,15 @@ __pycache__/
 *.pyc
 .env
 data/sample.csv
+data/raw/*.jsonl
+data/processed/
+data/reports/
 tmp/
+.airflow/
+logs/
+models/*.joblib
+*.json
+!config/rules.json
+!package.json
+service-account*.json
+credentials*.json

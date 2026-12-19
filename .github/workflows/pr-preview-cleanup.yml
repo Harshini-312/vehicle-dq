@@ -1,0 +1,34 @@
+name: Vehicle DQ PR Preview Cleanup
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  cleanup-preview:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment: pr-preview
+
+    env:
+      GCP_PROJECT: h20011994
+      GCP_REGION: asia-south1
+      PREVIEW_DATASET: veh_dq_pr_${{ github.event.pull_request.number }}
+
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: h20011994
+
+      - name: Delete isolated PR dataset
+        run: |
+          bq rm -r -f --dataset "$GCP_PROJECT:$PREVIEW_DATASET" || true
