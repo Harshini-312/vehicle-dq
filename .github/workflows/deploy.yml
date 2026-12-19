@@ -1,0 +1,58 @@
+name: Vehicle DQ Production Deployment
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy-and-run:
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+
+    env:
+      GCP_PROJECT: h20011994
+      GCP_REGION: asia-south1
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: h20011994
+
+      - name: Apply BigQuery schema
+        run: |
+          gcloud components install bq --quiet
+          bq query --use_legacy_sql=false --location=asia-south1 --format=none < scripts/create_bigquery_schema.sql
+
+      - name: Configure Pub/Sub dead-letter policy
+        run: |
+          gcloud pubsub topics describe veh-telemetry-dlq --project="$GCP_PROJECT" >/dev/null 2>&1 || gcloud pubsub topics create veh-telemetry-dlq --project="$GCP_PROJECT"
+          gcloud pubsub subscriptions update veh-sub --project="$GCP_PROJECT" --dead-letter-topic="projects/$GCP_PROJECT/topics/veh-telemetry-dlq" --max-delivery-attempts=5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Run production BigQuery pipeline
+        run: python -m src.pipeline --source bigquery --days 1
+
+      - name: Trigger production DAG
+        if: ${{ vars.COMPOSER_ENV != '' && vars.COMPOSER_LOCATION != '' }}
+        env:
+          COMPOSER_ENV: ${{ vars.COMPOSER_ENV }}
+          COMPOSER_LOCATION: ${{ vars.COMPOSER_LOCATION }}
+        run: |
+          gcloud composer environments run "$COMPOSER_ENV" --location="$COMPOSER_LOCATION" dags trigger -- vehicle_dq_daily_evaluation --conf '{"dataset":"veh_dq","days":1}'
