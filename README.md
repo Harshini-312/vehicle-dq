@@ -1,12 +1,10 @@
 # Vehicle DQ · customer trip experience
 
-## Staged GCP demo pipeline
+## GitHub Actions pipeline
 
-The repository includes a Tekton-style, sequential Google Cloud Build workflow with named validation, provisioning, telemetry, evaluation, AI-insight, and output-verification stages. See [docs/GCP_PIPELINE.md](docs/GCP_PIPELINE.md) for one-time setup, IAM, trigger configuration, cost notes, and dashboard instructions. The operations dashboard is [ui/ops_dashboard.py](ui/ops_dashboard.py); it reads the BigQuery run tables and links to Cloud Build history. This uses Cloud Build rather than Tekton, so a GKE cluster is not required.
+The project uses GitHub Actions as its orchestration and CI/CD platform. Pull requests run code quality, tests, dependency security, data-contract, DAG, schema, local pipeline, and isolated BigQuery preview checks. Pushes to `main` apply the schema, configure Pub/Sub DLQ handling, and run the production BigQuery pipeline.
 
-The Streamlit portal presents a customer-facing vehicle trip. The customer selects a vehicle and driving profile, presses **Start trip** once, and presses **End trip** when finished. While the trip is active, a reading is recorded every three seconds; the page shows live engine, oil, brake, tyre, battery, trip, health and maintenance-estimate details.
-
-Model predictions are stored separately from source readings in `maintenance_predictions`. The repository does not contain real labelled vehicle-maintenance outcomes. An explicitly marked synthetic demo trainer is available for integration testing; its scores are not evidence of real-world maintenance accuracy.
+Open the repository's **Actions** tab to see named workflow stages and logs. Open the pull request to see the BigQuery preview dataset and pipeline comment. The operations dashboard is [ui/ops_dashboard.py](ui/ops_dashboard.py); it reads BigQuery pipeline metrics and reviewed AI insights.
 
 ## Start a local trip session
 

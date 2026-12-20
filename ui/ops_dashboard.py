@@ -1,4 +1,4 @@
-"""Operations dashboard for Cloud Build runs and BigQuery pipeline outputs."""
+"""Operations dashboard for GitHub Actions pipeline outputs in BigQuery."""
 
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ TABLES = CONFIG.get("bq", {}).get("tables", {})
 
 st.set_page_config(page_title="Vehicle DQ · Pipeline Operations", page_icon="🧭", layout="wide")
 st.title("Vehicle DQ · Pipeline Operations")
-st.caption("Cloud Build provides stage-by-stage execution history; BigQuery stores run metrics and reviewed AI insights.")
-st.markdown(f"[Open Cloud Build history](https://console.cloud.google.com/cloud-build/builds?project={PROJECT})")
+st.caption("GitHub Actions provides stage-by-stage execution history; BigQuery stores run metrics and reviewed AI insights.")
+st.markdown(f"[Open GitHub Actions](https://github.com/Harshini-312/vehicle-dq/actions)")
 
 
 def _table(name: str, default: str) -> str:
@@ -74,7 +74,7 @@ else:
     try:
         run_frame, agent_frame = load_outputs(PROJECT)
         if run_frame.empty:
-            st.info("No BigQuery pipeline metrics yet. Start the staged Cloud Build pipeline to create the first run.")
+            st.info("No BigQuery pipeline metrics yet. Run the GitHub Actions PR preview or production workflow to create the first run.")
         else:
             latest = run_frame.iloc[0]
             cards = st.columns(4)
