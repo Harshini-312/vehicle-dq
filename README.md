@@ -444,3 +444,16 @@ docker compose up --build -d
 ```
 
 Airflow remains bound to `127.0.0.1:8081` and does not require cloud Composer resources. The synthetic maintenance model is not a real-world predictive model.
+
+## Run the complete demonstration from GitHub Actions
+
+Open the repository's **Actions** tab, select **Vehicle DQ Full Demonstration**, and choose **Run workflow**. It executes one sequential chain of named stages:
+
+1. Validate code and run tests.
+2. Train the synthetic demo model and run the local quality/drift/anomaly/trust pipeline.
+3. Apply the BigQuery schema and verify required Pub/Sub resources.
+4. Insert explicitly synthetic telemetry and run the GCP batch pipeline.
+5. Generate advisory AI-agent insights.
+6. Verify that all expected GCP metric and agent rows exist.
+
+Keep the default AI mode as `rules`; this produces transparent threshold-based recommendations without Vertex AI model charges. Download the `vehicle-dq-local-evidence` artifact to retain local reports and metrics from the run.
