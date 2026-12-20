@@ -206,7 +206,11 @@ def train_model(
     }
     model_path.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(artifact, model_path)
-    return {key: value for key, value in artifact.items() if key != "model"}
+    metadata = {key: value for key, value in artifact.items() if key != "model"}
+    from src.model_registry import register_model
+
+    register_model(metadata, model_path)
+    return metadata
 
 
 def train_demo_model(

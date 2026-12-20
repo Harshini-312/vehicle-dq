@@ -202,3 +202,20 @@ CREATE TABLE IF NOT EXISTS `h20011994.veh_dq.model_registry` (
 PARTITION BY DATE(registered_at)
 CLUSTER BY model_name, status
 OPTIONS(description = "AI model versions, provenance and deployment status.");
+
+-- Human-reviewed AI-agent summaries. The agent is read-only and cannot execute
+-- infrastructure or vehicle actions; every recommendation is explicitly flagged.
+CREATE TABLE IF NOT EXISTS `h20011994.veh_dq.ai_agent_insights` (
+  insight_id STRING NOT NULL,
+  run_id STRING NOT NULL,
+  generated_at TIMESTAMP NOT NULL,
+  agent_name STRING NOT NULL,
+  agent_mode STRING NOT NULL,
+  summary STRING NOT NULL,
+  recommendations_json STRING NOT NULL,
+  risk_level STRING NOT NULL,
+  human_review_required BOOL NOT NULL
+)
+PARTITION BY DATE(generated_at)
+CLUSTER BY run_id, risk_level
+OPTIONS(description = "Advisory AI insights linked to a pipeline run; human review required.");

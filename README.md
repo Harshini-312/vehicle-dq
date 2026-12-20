@@ -1,5 +1,9 @@
 # Vehicle DQ · customer trip experience
 
+## Staged GCP demo pipeline
+
+The repository includes a Tekton-style, sequential Google Cloud Build workflow with named validation, provisioning, telemetry, evaluation, AI-insight, and output-verification stages. See [docs/GCP_PIPELINE.md](docs/GCP_PIPELINE.md) for one-time setup, IAM, trigger configuration, cost notes, and dashboard instructions. The operations dashboard is [ui/ops_dashboard.py](ui/ops_dashboard.py); it reads the BigQuery run tables and links to Cloud Build history. This uses Cloud Build rather than Tekton, so a GKE cluster is not required.
+
 The Streamlit portal presents a customer-facing vehicle trip. The customer selects a vehicle and driving profile, presses **Start trip** once, and presses **End trip** when finished. While the trip is active, a reading is recorded every three seconds; the page shows live engine, oil, brake, tyre, battery, trip, health and maintenance-estimate details.
 
 Model predictions are stored separately from source readings in `maintenance_predictions`. The repository does not contain real labelled vehicle-maintenance outcomes. An explicitly marked synthetic demo trainer is available for integration testing; its scores are not evidence of real-world maintenance accuracy.
@@ -399,3 +403,46 @@ docker compose up --build -d
 ```
 
 and enable/trigger `vehicle_dq_daily_evaluation` in the local Airflow UI.
+
+## No-GCP-cost completion and evidence
+
+These components run entirely on the local workstation or GitHub-hosted runners:
+
+- Synthetic telemetry generation
+- Local Pub/Sub-free JSONL storage
+- Quality, cleaning and range validation
+- PSI/schema drift reports
+- Isolation Forest anomaly smoke tests
+- Composite trust scoring
+- Local threshold alert reports
+- Model artifact SHA-256 provenance registry
+- Docker/Airflow task execution
+- Unit, contract and workflow validation
+- Dissertation evidence summary generation
+
+Generate local evidence:
+
+```powershell
+& .\.venv\Scripts\python.exe -m pytest -q
+& .\.venv\Scripts\python.exe -m src.maintenance_model --demo-synthetic
+& .\.venv\Scripts\python.exe -m src.pipeline --source local --days 1
+& .\.venv\Scripts\python.exe scripts\generate_evidence_report.py
+```
+
+Local evidence is saved under:
+
+- `data/model_registry.jsonl`
+- `data/reports/drift-*.json`
+- `data/reports/alerts-*.json`
+- `data/reports/evidence-summary.json`
+- `data/processed/`
+
+Set local Airflow credentials using a `.env` file or shell variables:
+
+```powershell
+$env:AIRFLOW_ADMIN_USERNAME = "admin"
+$env:AIRFLOW_ADMIN_PASSWORD = "choose-a-local-password"
+docker compose up --build -d
+```
+
+Airflow remains bound to `127.0.0.1:8081` and does not require cloud Composer resources. The synthetic maintenance model is not a real-world predictive model.
