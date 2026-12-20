@@ -48,7 +48,10 @@ def test_cold_idle_profile_stays_stationary() -> None:
     assert event["gear_position"] in {0, 1}
 
 
-def test_model_prediction_is_written_separately_and_does_not_mutate_raw(tmp_path) -> None:
+def test_model_prediction_is_written_separately_and_does_not_mutate_raw(tmp_path, monkeypatch) -> None:
+    from src import model_registry
+
+    monkeypatch.setattr(model_registry, "REGISTRY_PATH", tmp_path / "model_registry.jsonl")
     model_path = tmp_path / "model.joblib"
     train_demo_model(n_samples=800, model_path=model_path)
     artifact = load_model(model_path)
