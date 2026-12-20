@@ -12,6 +12,7 @@ logs/
 models/*.joblib
 *.json
 !config/rules.json
+!config/alerts.json
 !package.json
 service-account*.json
 credentials*.json
