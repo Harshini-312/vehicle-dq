@@ -9,6 +9,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+import urllib.request
 
 import yaml
 
@@ -47,15 +48,60 @@ def build_rules_insight(metrics: dict[str, Any]) -> dict[str, Any]:
     return {"summary": summary, "recommendations": recommendations, "risk_level": risk}
 
 
+def _ollama_insight(metrics: dict[str, Any], base_url: str, model: str) -> dict[str, Any]:
+    """Call a local Ollama model in read-only advisory mode."""
+    prompt = (
+        "You are a read-only vehicle telemetry data-quality review agent. Analyze only this JSON. "
+        "Return only valid JSON with keys summary (string), recommendations (array of strings), "
+        "and risk_level (low, medium, or high). Do not diagnose vehicles, invent values, run tools, "
+        "or claim any action was performed. Metrics: "
+        + json.dumps(metrics, sort_keys=True, default=str)
+    )
+    payload = json.dumps({
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "stream": False,
+        "format": "json",
+        "options": {"temperature": 0.1},
+    }).encode("utf-8")
+    request = urllib.request.Request(
+        f"{base_url.rstrip('/')}/api/chat",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            body = json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        raise RuntimeError(
+            f"Ollama is unavailable at {base_url}. Start it locally and confirm model {model!r}."
+        ) from exc
+
+    content = str(body.get("message", {}).get("content", ""))
+    try:
+        parsed = json.loads(content)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("Ollama returned content that was not valid JSON") from exc
+    if not isinstance(parsed.get("summary"), str) or not isinstance(parsed.get("recommendations"), list):
+        raise RuntimeError("Ollama response did not match the insight contract")
+    if parsed.get("risk_level") not in {"low", "medium", "high"}:
+        raise RuntimeError("Ollama returned an invalid risk level")
+    return {
+        "summary": parsed["summary"][:1000],
+        "recommendations": [str(item)[:500] for item in parsed["recommendations"][:8]],
+        "risk_level": parsed["risk_level"],
+    }
+
+
 def _vertex_insight(metrics: dict[str, Any], project_id: str, region: str) -> dict[str, Any]:
-    """Ask Vertex AI for a concise review; the model has no tools or write access."""
+    """Ask Vertex AI for a concise optional review; the model has no tools or write access."""
     from google import genai
 
     prompt = (
         "You are a read-only data-quality review agent. Analyze only this JSON of measured pipeline metrics. "
         "Return valid JSON with keys summary (string), recommendations (array of strings), risk_level "
-        "(low|medium|high). Do not invent causes, diagnose vehicles, run commands, or claim actions were taken. "
-        "Recommendations are advisory and require a human reviewer. Metrics: "
+        "(low|medium|high). Do not invent causes or claim actions were taken. Metrics: "
         + json.dumps(metrics, sort_keys=True, default=str)
     )
     client = genai.Client(vertexai=True, project=project_id, location=region)
@@ -66,9 +112,9 @@ def _vertex_insight(metrics: dict[str, Any], project_id: str, region: str) -> di
     )
     parsed = json.loads(response.text or "{}")
     if not isinstance(parsed.get("summary"), str) or not isinstance(parsed.get("recommendations"), list):
-        raise ValueError("Vertex AI response did not match the insight contract")
+        raise RuntimeError("Vertex AI response did not match the insight contract")
     if parsed.get("risk_level") not in {"low", "medium", "high"}:
-        raise ValueError("Vertex AI returned an invalid risk level")
+        raise RuntimeError("Vertex AI returned an invalid risk level")
     return {
         "summary": parsed["summary"][:1000],
         "recommendations": [str(item)[:500] for item in parsed["recommendations"][:8]],
@@ -117,7 +163,14 @@ def run_agent(*, project_id: str, dataset: str, mode: str = "rules") -> dict[str
     config = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
     region = str(config.get("gcp", {}).get("region", "asia-south1"))
     metrics = fetch_latest_metrics(project_id, dataset)
-    insight = _vertex_insight(metrics, project_id, region) if mode == "vertex" else build_rules_insight(metrics)
+    if mode == "ollama":
+        base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+        model = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
+        insight = _ollama_insight(metrics, base_url, model)
+    elif mode == "vertex":
+        insight = _vertex_insight(metrics, project_id, region)
+    else:
+        insight = build_rules_insight(metrics)
     result = {
         "insight_id": uuid.uuid4().hex,
         "run_id": str(metrics["run_id"]),
@@ -144,7 +197,7 @@ def main() -> None:
     parser.add_argument("--source", choices=("bigquery",), default="bigquery")
     parser.add_argument("--project", default=None)
     parser.add_argument("--dataset", default=None)
-    parser.add_argument("--mode", choices=("rules", "vertex"), default="rules")
+    parser.add_argument("--mode", choices=("rules", "ollama", "vertex"), default="rules")
     args = parser.parse_args()
     config = yaml.safe_load((PROJECT_ROOT / "config" / "app.yaml").read_text(encoding="utf-8")) or {}
     project = args.project or str(config.get("gcp", {}).get("project_id", ""))

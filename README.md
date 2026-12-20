@@ -456,4 +456,23 @@ Open the repository's **Actions** tab, select **Vehicle DQ Full Demonstration**,
 5. Generate advisory AI-agent insights.
 6. Verify that all expected GCP metric and agent rows exist.
 
-Keep the default AI mode as `rules`; this produces transparent threshold-based recommendations without Vertex AI model charges. Download the `vehicle-dq-local-evidence` artifact to retain local reports and metrics from the run.
+Keep the default AI mode as `rules`; this produces transparent threshold-based recommendations without Vertex AI or local model charges. Download the `vehicle-dq-local-evidence` artifact to retain local reports and metrics from the run.
+
+## Run the local Ollama AI insights agent
+
+Ollama provides the open-source local AI layer. It is optional for the GitHub Actions run and is designed for a local viva demonstration.
+
+```powershell
+Set-Location C:\MTech_dissertation\vehicle-dq
+docker compose up -d ollama
+docker compose exec ollama ollama pull qwen2.5:3b
+
+$env:OLLAMA_BASE_URL = "http://localhost:11434"
+$env:OLLAMA_MODEL = "qwen2.5:3b"
+gcloud auth application-default login
+& .\.venv\Scripts\python.exe -m src.insights_agent --source bigquery --dataset veh_dq --mode ollama
+```
+
+Open `http://localhost:11434` is not an application UI; Ollama exposes its API there. Open the existing Streamlit operations dashboard at `http://localhost:8502` to show the resulting metrics and agent record from BigQuery.
+
+The Ollama model is advisory only. It cannot execute GCP commands or change vehicle state, and every stored insight requires human review.

@@ -19,7 +19,7 @@ TABLES = CONFIG.get("bq", {}).get("tables", {})
 
 st.set_page_config(page_title="Vehicle DQ · Pipeline Operations", page_icon="🧭", layout="wide")
 st.title("Vehicle DQ · Pipeline Operations")
-st.caption("GitHub Actions provides stage-by-stage execution history; BigQuery stores run metrics and reviewed AI insights.")
+st.caption("GitHub Actions provides stage-by-stage execution history; BigQuery stores metrics and Ollama/rules AI insights; Streamlit provides the local dashboard.")
 st.markdown(f"[Open GitHub Actions](https://github.com/Harshini-312/vehicle-dq/actions)")
 
 
