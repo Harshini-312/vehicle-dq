@@ -1,0 +1,179 @@
+name: Vehicle DQ Full Demonstration
+
+on:
+  workflow_dispatch:
+    inputs:
+      rows:
+        description: Synthetic telemetry rows for this demonstration
+        required: true
+        default: "40"
+        type: choice
+        options:
+          - "40"
+          - "80"
+      agent_mode:
+        description: AI insights mode
+        required: true
+        default: "rules"
+        type: choice
+        options:
+          - "rules"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  validate:
+    name: 1 · Validate and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m compileall -q src ui dags tests
+      - run: python -m pytest -q
+
+  local-evidence:
+    name: 2 · Local model and pipeline
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Train explicitly synthetic demo model
+        run: python -m src.maintenance_model --demo-synthetic
+      - name: Generate local telemetry and run pipeline
+        run: |
+          python -c "from src.producer import generate_batch,write_local_events; print(write_local_events(generate_batch(['VEH-101','VEH-102'],'City Commute',${{ inputs.rows }},'full-demo-local')))"
+          python -m src.pipeline --source local --days 100
+          python scripts/generate_evidence_report.py
+      - name: Upload local evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: vehicle-dq-local-evidence
+          path: |
+            data/processed/
+            data/reports/
+            data/model_registry.jsonl
+          if-no-files-found: warn
+
+  gcp-resources:
+    name: 3 · Provision and validate GCP resources
+    needs: local-evidence
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      GCP_PROJECT: h20011994
+      GCP_REGION: asia-south1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: h20011994
+      - name: Apply BigQuery schema
+        run: |
+          gcloud components install bq --quiet
+          bq query --use_legacy_sql=false --location="$GCP_REGION" --format=none < scripts/create_bigquery_schema.sql
+      - name: Verify Pub/Sub demo resources
+        run: |
+          gcloud pubsub topics describe veh-telemetry-dlq --project="$GCP_PROJECT" >/dev/null 2>&1 || gcloud pubsub topics create veh-telemetry-dlq --project="$GCP_PROJECT"
+          gcloud pubsub topics describe veh-telemetry --project="$GCP_PROJECT" >/dev/null 2>&1 || gcloud pubsub topics create veh-telemetry --project="$GCP_PROJECT"
+          gcloud pubsub subscriptions describe veh-sub --project="$GCP_PROJECT" >/dev/null 2>&1 || gcloud pubsub subscriptions create veh-sub --topic=veh-telemetry --ack-deadline=60 --project="$GCP_PROJECT"
+
+  gcp-demo:
+    name: 4 · Insert telemetry and evaluate GCP pipeline
+    needs: gcp-resources
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      GCP_PROJECT: h20011994
+      GCP_REGION: asia-south1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - name: Insert explicitly synthetic GCP telemetry
+        run: python -m src.demo_data --project "$GCP_PROJECT" --dataset veh_dq --rows ${{ inputs.rows }}
+      - name: Run BigQuery quality, drift, anomaly and trust stages
+        run: python -m src.pipeline --source bigquery --days 1
+
+  ai-insights:
+    name: 5 · Generate AI insights agent output
+    needs: gcp-demo
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      GCP_PROJECT: h20011994
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - name: Produce advisory rules-based insight
+        run: python -m src.insights_agent --source bigquery --project "$GCP_PROJECT" --dataset veh_dq --mode rules
+
+  verify:
+    name: 6 · Verify all GCP outputs
+    needs: ai-insights
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      GCP_PROJECT: h20011994
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - name: Verify table rows and agent record
+        run: python -m src.verify_pipeline --project "$GCP_PROJECT" --dataset veh_dq
+      - name: Write run summary
+        run: |
+          echo "### Vehicle DQ full demonstration" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Synthetic telemetry rows: ${{ inputs.rows }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Local evidence: generated" >> "$GITHUB_STEP_SUMMARY"
+          echo "- GCP dataset: \`veh_dq\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- AI mode: rules (no model API cost)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Output verification: passed" >> "$GITHUB_STEP_SUMMARY"
