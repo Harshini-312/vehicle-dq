@@ -33,3 +33,16 @@ services:
       timeout: 10s
       retries: 5
       start_period: 60s
+  ollama:
+    image: ollama/ollama:latest
+    container_name: vehicle-dq-ollama
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama-models:/root/.ollama
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  ollama-models:
