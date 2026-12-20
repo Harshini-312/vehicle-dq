@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -71,11 +72,35 @@ def load_outputs(project: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     return runs, agent
 
 
+def check_ollama(base_url: str, model: str) -> tuple[bool, str]:
+    """Return whether Ollama is reachable and the requested model is installed."""
+    try:
+        with urllib.request.urlopen(f"{base_url.rstrip('/')}/api/tags", timeout=5) as response:
+            body = json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        return False, f"Ollama unavailable at {base_url}: {exc}"
+
+    available = {str(item.get("name", "")) for item in body.get("models", [])}
+    if model not in available:
+        return False, f"Model {model!r} is not installed; run `docker compose exec ollama ollama pull {model}`"
+    return True, f"Ollama is ready with model {model}"
+
+
+run_frame = pd.DataFrame()
+agent_frame = pd.DataFrame()
+latest_context: dict[str, Any] = {}
+
+
 if not PROJECT:
     st.error("Set gcp.project_id in config/app.yaml before opening the operations dashboard.")
 else:
     try:
         run_frame, agent_frame = load_outputs(PROJECT)
+        if not run_frame.empty:
+            latest_context["latest_pipeline_run"] = run_frame.iloc[0].to_dict()
+        if not agent_frame.empty:
+            latest_context["latest_ai_insights"] = agent_frame.iloc[0].to_dict()
+
         if run_frame.empty:
             st.info("No BigQuery pipeline metrics yet. Run the GitHub Actions PR preview or production workflow to create the first run.")
         else:
@@ -107,45 +132,55 @@ else:
                         st.markdown(f"- {item}")
                     st.warning("Advisory only. A human must review; the agent cannot change GCP resources or vehicle state.")
 
-        st.subheader("Chat with the Vehicle DQ assistant")
-        st.caption("Powered locally by Ollama. Answers are grounded in the latest BigQuery context shown on this page.")
-
-        latest_context: dict[str, Any] = {}
-        if not run_frame.empty:
-            latest_context["latest_pipeline_run"] = run_frame.iloc[0].to_dict()
-        if not agent_frame.empty:
-            latest_context["latest_ai_insights"] = agent_frame.iloc[0].to_dict()
-
-        base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-        model = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
-
-        if "chat_history" not in st.session_state:
-            st.session_state.chat_history = []
-
-        for chat in st.session_state.chat_history:
-            with st.chat_message(chat["role"]):
-                st.markdown(chat["content"])
-
-        if prompt := st.chat_input("Ask about the latest quality, drift, anomaly, trust, or insight"):
-            st.session_state.chat_history.append({"role": "user", "content": prompt})
-            with st.chat_message("user"):
-                st.markdown(prompt)
-
-            with st.chat_message("assistant"):
-                with st.spinner("Ollama is reviewing the pipeline context…"):
-                    try:
-                        answer = ollama_chat(
-                            question=prompt,
-                            context=latest_context,
-                            history=st.session_state.chat_history[:-1],
-                            base_url=base_url,
-                            model=model,
-                        )
-                        st.markdown(answer)
-                        st.session_state.chat_history.append({"role": "assistant", "content": answer})
-                    except Exception as exc:
-                        st.error(str(exc))
-                        st.caption("Start Ollama with `docker compose up -d ollama`, then pull the configured model.")
     except Exception as exc:
         st.error(f"Could not read the configured BigQuery outputs: {exc}")
         st.caption("Authenticate with Google Application Default Credentials and grant this identity BigQuery read access.")
+
+
+st.subheader("Chat with the Vehicle DQ assistant")
+st.caption("Powered locally by Ollama. Answers are grounded in the latest available pipeline context.")
+
+base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+model = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
+ollama_ready, ollama_status = check_ollama(base_url, model)
+
+with st.sidebar:
+    st.header("Ollama Chat")
+    if ollama_ready:
+        st.success(ollama_status)
+    else:
+        st.warning(ollama_status)
+
+    if st.button("Clear chat"):
+        st.session_state.chat_history = []
+
+if "chat_history" not in st.session_state:
+    st.session_state.chat_history = []
+
+for chat in st.session_state.chat_history:
+    with st.chat_message(chat["role"]):
+        st.markdown(chat["content"])
+
+if prompt := st.chat_input("Ask about the latest quality, drift, anomaly, trust, or insight"):
+    st.session_state.chat_history.append({"role": "user", "content": prompt})
+    with st.chat_message("user"):
+        st.markdown(prompt)
+
+    with st.chat_message("assistant"):
+        if not ollama_ready:
+            st.error(ollama_status)
+            st.caption("Start Ollama and install the configured model, then resend your question.")
+        else:
+            with st.spinner("Ollama is reviewing the pipeline context…"):
+                try:
+                    answer = ollama_chat(
+                        question=prompt,
+                        context=latest_context,
+                        history=st.session_state.chat_history[:-1],
+                        base_url=base_url,
+                        model=model,
+                    )
+                    st.markdown(answer)
+                    st.session_state.chat_history.append({"role": "assistant", "content": answer})
+                except Exception as exc:
+                    st.error(str(exc))
