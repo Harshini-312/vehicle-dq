@@ -5,7 +5,7 @@ on:
     types: [opened, synchronize, reopened]
 
 jobs:
-  pr-preview:
+  pr-preview-pipeline:
     runs-on: ubuntu-latest
     environment: pr-preview
     permissions:

@@ -1,0 +1,14 @@
+{
+  "quality_score_min": 80,
+  "drift_score_min": 80,
+  "trust_score_min": 70,
+  "anomaly_score_max": 80,
+  "subscriber_unavailable_max_minutes": 5,
+  "alerts": {
+    "low_quality": "Data-quality score fell below 80.",
+    "high_drift": "Drift score fell below 80.",
+    "low_trust": "Composite trust score fell below 70.",
+    "high_anomaly": "Average anomaly score reached 80 or more.",
+    "subscriber_unavailable": "No subscriber activity was observed within 5 minutes."
+  }
+}

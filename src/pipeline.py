@@ -14,6 +14,7 @@ from typing import Any
 import pandas as _pd
 import yaml
 
+from src.alerts import save_alert_report
 from src.anomaly import score_anomalies_ml
 from src.bq import insert_dataframe, query_dataframe
 from src.drift import detect_drift, save_drift_report
@@ -153,10 +154,13 @@ def run_pipeline(*, source: str = "local", days: int = 1, baseline_path: str | N
         "trust_score": trust_score,
         "drift_report": str(drift_path),
     }
-    lineage_assets = [source_asset, str(drift_path)]
+    alert_path = save_alert_report(result)
+    result["alert_report"] = str(alert_path)
+    lineage_assets = [source_asset, str(drift_path), str(alert_path)]
     if source == "bigquery":
         lineage_assets.append("BigQuery pipeline metrics")
     emit_lineage_event(logger, run_id=run_id, source=source_asset, assets=lineage_assets, operation="batch_evaluation", status="success", details=result)
+
     return result
 
 

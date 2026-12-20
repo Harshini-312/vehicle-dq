@@ -21,6 +21,7 @@ bq:
     anom: "anom_metrics"
     trust: "trust_scores"
     predictions: "maintenance_predictions"
+    agent_insights: "ai_agent_insights"
 
 maintenance_model:
   artifact_path: "models/maintenance_rf.joblib"
