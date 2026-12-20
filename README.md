@@ -476,3 +476,20 @@ gcloud auth application-default login
 Open `http://localhost:11434` is not an application UI; Ollama exposes its API there. Open the existing Streamlit operations dashboard at `http://localhost:8502` to show the resulting metrics and agent record from BigQuery.
 
 The Ollama model is advisory only. It cannot execute GCP commands or change vehicle state, and every stored insight requires human review.
+
+## Local Ollama chat dashboard
+
+The operations dashboard includes an advisory chat assistant powered by a local Ollama model. It uses the latest pipeline metrics and AI insight returned from BigQuery as read-only context; it has no GCP tools and cannot change infrastructure or vehicle state.
+
+```powershell
+# Start Docker Desktop, then start Ollama
+cd C:\MTech_dissertation\vehicle-dq
+docker compose up -d ollama
+docker compose exec ollama ollama pull qwen2.5:3b
+
+# Start the dashboard
+& .\.venv\Scripts\Activate.ps1
+python -m streamlit run ui/ops_dashboard.py
+```
+
+Open `http://localhost:8501` and use the **Chat with the Vehicle DQ assistant** panel. The default Ollama endpoint is `http://localhost:11434` and the default model is `qwen2.5:3b`. Override them with `OLLAMA_BASE_URL` and `OLLAMA_MODEL` when needed.

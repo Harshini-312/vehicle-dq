@@ -192,6 +192,60 @@ def run_agent(*, project_id: str, dataset: str, mode: str = "rules") -> dict[str
     return result
 
 
+def ollama_chat(
+    question: str,
+    context: dict[str, Any],
+    history: list[dict[str, str]],
+    base_url: str,
+    model: str,
+) -> str:
+    """Conversational Ollama interface restricted to supplied read-only pipeline context."""
+    clean_question = question.strip()
+    if not clean_question:
+        raise ValueError("A chat question is required")
+
+    system_prompt = (
+        "You are the read-only Vehicle DQ operations assistant. Answer only from the "
+        "provided pipeline context and conversation. Explain metrics, risks, and suggested "
+        "human investigations. Never claim that you ran a tool, changed infrastructure, "
+        "issued a vehicle command, or made an operational decision. If information is not "
+        "present, say that it is not available. Keep answers concise. Context JSON: "
+        + json.dumps(context, sort_keys=True, default=str)
+    )
+    messages = [{"role": "system", "content": system_prompt}]
+    for turn in history[-10:]:
+        role = turn.get("role")
+        content = str(turn.get("content", "")).strip()
+        if role in {"user", "assistant"} and content:
+            messages.append({"role": role, "content": content[:4000]})
+    messages.append({"role": "user", "content": clean_question[:4000]})
+
+    payload = json.dumps({
+        "model": model,
+        "messages": messages,
+        "stream": False,
+        "options": {"temperature": 0.2},
+    }).encode("utf-8")
+    request = urllib.request.Request(
+        f"{base_url.rstrip('/')}/api/chat",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            body = json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        raise RuntimeError(
+            f"Ollama is unavailable at {base_url}. Start it locally and confirm model {model!r}."
+        ) from exc
+
+    answer = str(body.get("message", {}).get("content", "")).strip()
+    if not answer:
+        raise RuntimeError("Ollama returned an empty chat response")
+    return answer[:8000]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", choices=("bigquery",), default="bigquery")

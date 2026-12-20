@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,8 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 import yaml
+
+from src.insights_agent import ollama_chat
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = yaml.safe_load((ROOT / "config" / "app.yaml").read_text(encoding="utf-8")) or {}
@@ -103,6 +106,46 @@ else:
                     for item in recommendations:
                         st.markdown(f"- {item}")
                     st.warning("Advisory only. A human must review; the agent cannot change GCP resources or vehicle state.")
+
+        st.subheader("Chat with the Vehicle DQ assistant")
+        st.caption("Powered locally by Ollama. Answers are grounded in the latest BigQuery context shown on this page.")
+
+        latest_context: dict[str, Any] = {}
+        if not run_frame.empty:
+            latest_context["latest_pipeline_run"] = run_frame.iloc[0].to_dict()
+        if not agent_frame.empty:
+            latest_context["latest_ai_insights"] = agent_frame.iloc[0].to_dict()
+
+        base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+        model = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
+
+        if "chat_history" not in st.session_state:
+            st.session_state.chat_history = []
+
+        for chat in st.session_state.chat_history:
+            with st.chat_message(chat["role"]):
+                st.markdown(chat["content"])
+
+        if prompt := st.chat_input("Ask about the latest quality, drift, anomaly, trust, or insight"):
+            st.session_state.chat_history.append({"role": "user", "content": prompt})
+            with st.chat_message("user"):
+                st.markdown(prompt)
+
+            with st.chat_message("assistant"):
+                with st.spinner("Ollama is reviewing the pipeline context…"):
+                    try:
+                        answer = ollama_chat(
+                            question=prompt,
+                            context=latest_context,
+                            history=st.session_state.chat_history[:-1],
+                            base_url=base_url,
+                            model=model,
+                        )
+                        st.markdown(answer)
+                        st.session_state.chat_history.append({"role": "assistant", "content": answer})
+                    except Exception as exc:
+                        st.error(str(exc))
+                        st.caption("Start Ollama with `docker compose up -d ollama`, then pull the configured model.")
     except Exception as exc:
         st.error(f"Could not read the configured BigQuery outputs: {exc}")
         st.caption("Authenticate with Google Application Default Credentials and grant this identity BigQuery read access.")
